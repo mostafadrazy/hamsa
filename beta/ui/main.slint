@@ -1,7 +1,8 @@
 // The main window: sidebar and pages, laid out to the web version's measurements (hub.css) at 1 px = 1 CSS px.
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Icon, Keycaps, SolidButton, LineButton, IconButton, Seg, CountSeg, SearchBox, Tabs, Switch, Chip, Tag, Field, Area, Select, Panel, PanelTitle, SettingRow, Divider, EmptyState } from "widgets.slint";
+import { Icon, Keycaps, SolidButton, LineButton, IconButton, Seg, CountSeg, SearchBox, Tabs, Switch, Chip, Tag, Field, Area, Select, Panel, PanelTitle, SettingRow, Divider, EmptyState, PageTitle, PageHeader, Lede } from "widgets.slint";
+import { FileState, TranscribePage } from "files.slint";
 
 export struct HistoryItem {
     time: string,
@@ -57,7 +58,7 @@ export struct ModelCard {
 
 // Everything the main window shows, set from Rust; and what it asks Rust to do.
 export global AppState {
-    in-out property <int> page: 0; // 0 home, 1 dictionary, 2 snippets, 3 style, 4 notes, 5 settings, 6 help
+    in-out property <int> page: 0; // 0 home, 1 dictionary, 2 snippets, 3 style, 4 notes, 5 settings, 6 help, 7 transcribe a file
     in-out property <int> settings-tab: 0; // 0 general, 1 dictation, 2 models, 3 privacy
 
     // Sidebar model card
@@ -246,6 +247,7 @@ component Sidebar inherits Rectangle {
             NavItem { icon: Icons.bolt; label: "Snippets"; current: AppState.page == 2; clicked => { AppState.page = 2; } }
             NavItem { icon: Icons.pen; label: "Style"; current: AppState.page == 3; clicked => { AppState.page = 3; } }
             NavItem { icon: Icons.note; label: "Notes"; current: AppState.page == 4; clicked => { AppState.page = 4; } }
+            NavItem { icon: Icons.captions; label: "Transcribe"; current: AppState.page == 7; clicked => { AppState.page = 7; } }
         }
         Rectangle { vertical-stretch: 1; }
         // .model-card
@@ -316,34 +318,6 @@ component Sidebar inherits Rectangle {
 }
 
 // ---------- Shared page pieces ----------
-
-// .page-title
-component PageTitle inherits Text {
-    font-size: 44px;
-    line-height-factor: 0.84; // CSS 1.05 ÷ the font's natural 1.25
-    font-weight: 500;
-    letter-spacing: Theme.title-spacing;
-    color: Theme.text;
-}
-
-// .lede (max-width 560 px)
-component Lede inherits Text {
-    font-size: 15px;
-    line-height-factor: 1.24;
-    color: Theme.muted;
-    wrap: word-wrap;
-}
-
-component PageHeader inherits VerticalLayout {
-    in property <string> title;
-    in property <string> lede;
-    spacing: 10px;
-    PageTitle { text: root.title; }
-    HorizontalLayout {
-        alignment: start;
-        Lede { text: root.lede; max-width: 560px; horizontal-stretch: 1; }
-    }
-}
 
 // .section-label
 component SectionLabel inherits Text {
@@ -1537,7 +1511,7 @@ component SettingsPage inherits VerticalLayout {
             VerticalLayout {
                 spacing: 6px;
                 Text { text: "Transcription model"; font-size: Theme.h2-size; font-weight: 500; letter-spacing: Theme.h2-spacing; color: Theme.text; }
-                Lede { text: "Models run entirely on this computer. Your voice is never uploaded."; }
+                Lede { text: "These models run entirely on this computer. Your voice is never uploaded."; }
             }
             HorizontalLayout {
                 spacing: 16px;
@@ -1700,12 +1674,17 @@ component SettingsPage inherits VerticalLayout {
                 }
                 SettingRow {
                     title: "Your voice stays on this PC";
-                    detail: "Speech models run entirely on this computer. Audio is never uploaded.";
+                    detail: "Dictation always runs on this computer. What you dictate is never uploaded.";
                 }
                 Divider { }
                 SettingRow {
                     title: "When Hamsa uses the internet";
-                    detail: "Only to download speech models and smart cleanup. Nothing you say or write is sent.";
+                    detail: "Only to download speech models and smart cleanup, unless you choose Gemini on the Transcribe page.";
+                }
+                Divider { }
+                SettingRow {
+                    title: "Gemini, only for files you give it";
+                    detail: "If you pick Gemini on the Transcribe page, the sound of that file is sent to Google with your own API key, and deleted from Google when the text is ready. The key is stored encrypted on this PC.";
                 }
                 Divider { }
                 SettingRow {
@@ -1991,7 +1970,7 @@ export component MainWindow inherits Window {
                 padding-right: 48px;
                 alignment: center;
                 VerticalLayout {
-                    width: min(AppState.page == 2 || AppState.page == 4 ? 960px : 880px, root.width - 220px - 96px);
+                    width: min(AppState.page == 2 || AppState.page == 4 || AppState.page == 7 ? 960px : 880px, root.width - 220px - 96px);
                     if AppState.page == 0: HomePage { }
                     if AppState.page == 1: DictionaryPage { }
                     if AppState.page == 2: SnippetsPage { }
@@ -1999,6 +1978,14 @@ export component MainWindow inherits Window {
                     if AppState.page == 4: NotesPage { }
                     if AppState.page == 5: SettingsPage { }
                     if AppState.page == 6: HelpPage { }
+                    if AppState.page == 7: TranscribePage {
+                        room: root.height;
+                        model: AppState.has-model ? AppState.active-name : "";
+                        change-model => {
+                            AppState.settings-tab = 2;
+                            AppState.page = 5;
+                        }
+                    }
                 }
             }
         }

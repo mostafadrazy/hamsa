@@ -241,3 +241,47 @@ pub fn animations_enabled() -> bool {
     let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut c_void, 0) };
     ok == 0 || on != 0
 }
+
+/// Windows' "Open" window, limited to `extensions` (with "All files" as the other choice). Blocks until it closes, so call
+/// it from a thread of its own. `owner` is the window it belongs to (0 for none).
+pub fn open_file(owner: isize, extensions: &[&str]) -> Option<std::path::PathBuf> {
+    let list: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
+    file_dialog(owner, &format!("Audio and video\0{}\0All files\0*.*\0\0", list.join(";")), None, false)
+}
+
+/// Windows' "Save as" window, starting at `suggested`. Asks before replacing a file. Blocks like `open_file`.
+pub fn save_file(owner: isize, suggested: &std::path::Path, extension: &str) -> Option<std::path::PathBuf> {
+    let kind = if extension == "srt" { "Subtitles" } else { "Text" };
+    file_dialog(owner, &format!("{kind}\0*.{extension}\0All files\0*.*\0\0"), Some((suggested, extension)), true)
+}
+
+fn file_dialog(owner: isize, filter: &str, suggested: Option<(&std::path::Path, &str)>, save: bool) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+        OPENFILENAMEW,
+    };
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let mut path = vec![0u16; 32_768];
+    let mut extension = vec![0u16];
+    if let Some((suggested, ext)) = suggested {
+        let wide: Vec<u16> = suggested.as_os_str().encode_wide().take(path.len() - 1).collect();
+        path[..wide.len()].copy_from_slice(&wide);
+        extension = ext.encode_utf16().chain([0]).collect();
+    }
+    unsafe {
+        let mut o: OPENFILENAMEW = std::mem::zeroed();
+        o.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        o.hwndOwner = owner as HWND;
+        o.lpstrFilter = filter.as_ptr();
+        o.lpstrFile = path.as_mut_ptr();
+        o.nMaxFile = path.len() as u32;
+        o.lpstrDefExt = extension.as_ptr();
+        o.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST };
+        if (if save { GetSaveFileNameW(&mut o) } else { GetOpenFileNameW(&mut o) }) == 0 {
+            return None;
+        }
+    }
+    let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+    Some(std::ffi::OsString::from_wide(&path[..len]).into())
+}

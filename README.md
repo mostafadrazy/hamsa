@@ -28,7 +28,7 @@
 
 ---
 
-Hamsa is a voice-dictation app for Windows. Hold **Ctrl + Win**, say what you want to write, let go, and Hamsa pastes the text into whatever app has focus: your editor, a chat, a browser, an email. The speech engine runs on your own machine, so your voice and your words are never uploaded.
+Hamsa is a voice-dictation app for Windows. Hold **Ctrl + Win**, say what you want to write, let go, and Hamsa pastes the text into whatever app has focus: your editor, a chat, a browser, an email. The speech engine runs on your own machine, so what you dictate is never uploaded.
 
 This repository is **Hamsa Beta**, the native Rust version (UI built with [Slint](https://slint.dev)).
 
@@ -41,6 +41,7 @@ This repository is **Hamsa Beta**, the native Rust version (UI built with [Slint
 - **Snippets.** Say a short cue and Hamsa types a saved block of text, line breaks included.
 - **Style.** Formatting rules you can switch on or off: capitalise sentences, end with punctuation, remove filler words (um, uh), format spoken lists ("first, second..." or "shopping list: eggs, milk, bread" become a bulleted list, with dot or dash bullets), smart quotes and dashes. A default tone and per-app tones are shown on the page but are not usable yet.
 - **Notes.** Dictate longer notes straight into Hamsa and keep editing by hand.
+- **Transcribe files.** Drop in an audio or video file (MP3, M4A, WAV, voice messages, MP4, MOV, MKV and more) and get timed subtitles or plain text, to read, copy or save as `.srt` or `.txt`. It runs on your PC with the same speech models, or, if you choose it, with Google's [Gemini Transcribe](https://ai.google.dev/gemini-api/docs/transcribe) and your own API key.
 - **Smart cleanup (optional, English).** A small local language model, SpeakoFlow Mini, tidies the text after the rules. If it is slow, fails, or changes too much, your text is pasted unchanged.
 - **Moroccan Darija (optional).** The fihrIA-ASR speech models (0.6B "fast" and 1.7B "accurate") can replace the default engine, written in Arabic script and keeping French and English words.
 - **First-run setup.** A five-step guide picks a speech model, checks the microphone and lets you practise.
@@ -54,7 +55,8 @@ This repository is **Hamsa Beta**, the native Rust version (UI built with [Slint
 | ![Home](docs/screenshots/home.png)<br>**Home**: your recent dictations | ![Dictionary](docs/screenshots/dictionary.png)<br>**Dictionary**: words and replacements |
 | ![Snippets](docs/screenshots/snippets.png)<br>**Snippets**: saved text on a spoken cue | ![Style](docs/screenshots/style.png)<br>**Style**: formatting rules and list formatting |
 | ![Notes](docs/screenshots/notes.png)<br>**Notes**: dictate and edit | ![Models](docs/screenshots/settings-models.png)<br>**Settings, Models**: local speech models, Darija included |
-| ![First-run setup](docs/screenshots/setup-step-2.png)<br>**First-run setup**: choose a speech model | ![Light theme](docs/screenshots/home-light.png)<br>**Light theme** |
+| ![First-run setup](docs/screenshots/setup-step-2.png)<br>**First-run setup**: choose a speech model | ![Transcribe](docs/screenshots/transcribe.png)<br>**Transcribe**: audio and video files to subtitles or text |
+| ![Light theme](docs/screenshots/home-light.png)<br>**Light theme** | |
 
 ### The dictation bar
 
@@ -87,7 +89,7 @@ Moroccan Darija models take a different route: fihrIA-ASR runs on the same local
 
 ## Install
 
-Download `Hamsa_Beta_0.1.0_x64-setup.exe` from the [latest release](https://github.com/mostafadrazy/hamsa/releases/latest) and run it. It installs for the current user only and needs no administrator rights. The installer isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
+Download `Hamsa_Beta_0.2.0_x64-setup.exe` from the [latest release](https://github.com/mostafadrazy/hamsa/releases/latest) and run it. It installs for the current user only and needs no administrator rights. The installer isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
 
 On first start, Hamsa downloads the speech model you choose (about 165 MB for Phonon-2.5).
 
@@ -111,7 +113,7 @@ To build the installer you also need [NSIS](https://nsis.sourceforge.io) (`maken
 
 ```powershell
 makensis beta\installer\hamsa-beta.nsi
-# -> target\release\Hamsa_Beta_0.1.0_x64-setup.exe
+# -> target\release\Hamsa_Beta_0.2.0_x64-setup.exe
 ```
 
 Tests: `cargo test -p hamsa-core -p phonon`.
@@ -130,8 +132,9 @@ The shortcut can be changed in Settings, Dictation. Closing the window hides Ham
 
 ## Privacy
 
-- Audio is processed on your PC and is not uploaded.
-- Network access is used only to download models and the llama.cpp helper from Hugging Face and GitHub (checked against pinned SHA-256 hashes), and only when you ask for them. Nothing you say or write is sent.
+- What you dictate is processed on your PC and is not uploaded.
+- The one exception is a choice you make: if you pick **Gemini** on the Transcribe page, the sound of that file is sent to Google with your own API key, and the uploaded copy is deleted when the text is ready. The key is stored encrypted for your Windows account (`gemini.key`).
+- Network access is used only to download models and the llama.cpp helper from Hugging Face and GitHub (checked against pinned SHA-256 hashes), and only when you ask for them.
 - Your dictionary, snippets, notes, history and settings are plain JSON files in `%LOCALAPPDATA%\app.hamsa.desktop`. The last recording is kept there as `recordings\last.wav` for troubleshooting. Delete the folder to erase everything.
 - There is no account, analytics or telemetry in the code.
 
@@ -140,7 +143,7 @@ The shortcut can be changed in Settings, Dictation. Closing the window hides Ham
 | Path | What is in it |
 | --- | --- |
 | `phonon/` | The speech engine: pure-Rust Parakeet-TDT inference (encoder, decoder, mel, wgpu shaders, dictionary biasing) |
-| `core/` | App logic without UI: microphone, hotkey, hands-free, models and downloads, dictionary and snippets, formatting rules, Smart cleanup and Darija via llama.cpp, paste, preferences |
+| `core/` | App logic without UI: microphone, hotkey, hands-free, models and downloads, dictionary and snippets, formatting rules, Smart cleanup and Darija via llama.cpp, transcribing files (Media Foundation, subtitles, Gemini), paste, preferences |
 | `beta/` | The Windows app: Slint UI (`beta/ui/*.slint`), window and tray code, the first-run setup, assets and the NSIS installer (`beta/installer/`) |
 | `docs/screenshots/` | README images |
 | `LICENSE`, `NOTICE.md` | Apache-2.0 text, third-party licenses and credits |

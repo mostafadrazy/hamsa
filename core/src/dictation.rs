@@ -25,7 +25,7 @@ use crate::models::{Models, SpeechBackend};
 use crate::prefs::PrefsStore;
 
 /// The model that understands several languages; its output can be locked to one alphabet.
-const MULTILINGUAL_MODEL: &str = "phonon-2.5";
+pub(crate) const MULTILINGUAL_MODEL: &str = "phonon-2.5";
 
 /// Shorter presses are treated as accidental taps and dropped.
 const MIN_DURATION: Duration = Duration::from_millis(250);

@@ -13,6 +13,7 @@ use crate::flow;
 use crate::store::{self, BetaSettings, Dictation, History, Notes};
 use crate::{win, AppState, BarWindow, DictEntry, HistoryGroup, HistoryItem, MainWindow, ModelCard, NoteEntry, SetupWindow, SnippetEntry, Theme};
 
+mod files;
 mod setup;
 
 const MULTILINGUAL: &str = "phonon-2.5";
@@ -73,6 +74,8 @@ pub struct App {
     save_timer: slint::Timer,
     /// The first-run setup window and what it keeps while open.
     setup: setup::Setup,
+    /// The Transcribe page's current file.
+    files: files::Files,
 }
 
 /// A snippet as the list shows it: the first line of its text stands in for the whole.
@@ -143,9 +146,11 @@ impl App {
             keys = hamsa_core::Prefs::default().shortcut;
         }
         let capture_sink = sink.clone();
-        hamsa_core::hotkey::start(dictation.tx.clone(), &keys, move |raw| {
-            capture_sink(Event::ShortcutCaptured(hamsa_core::hotkey::normalize(&raw)));
-        });
+        if std::env::var_os("HAMSA_BETA_SIDE").is_none() {
+            hamsa_core::hotkey::start(dictation.tx.clone(), &keys, move |raw| {
+                capture_sink(Event::ShortcutCaptured(hamsa_core::hotkey::normalize(&raw)));
+            });
+        }
 
         let history = History::load(&data_dir);
         let notes = Notes::load(&data_dir);
@@ -170,6 +175,7 @@ impl App {
             open_note: Cell::new(None),
             save_timer: slint::Timer::default(),
             setup: setup::Setup::new(setup_win),
+            files: files::Files::new(),
         });
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         drop(app_cell);
@@ -187,6 +193,7 @@ impl App {
         app.init_languages();
         app.refresh_models(&models.status());
         app.connect();
+        app.connect_files();
         app.claim_dictation_for_notes();
         models.startup();
         app.bar.start();
@@ -295,6 +302,7 @@ impl App {
             Event::Locked(on) => self.bar.set_locked(on),
             Event::Models(list) => self.refresh_models(&list),
             Event::Cleanup(status) => self.refresh_cleanup(&status),
+            Event::File(job, update) => self.file_update(job, update),
             Event::Finished(f) => self.finished(f),
             Event::Error(msg) => {
                 self.setup_error(&msg);
@@ -1218,7 +1226,7 @@ impl App {
         }
     }
 
-    /// Developer aid for checking screens without clicking: HAMSA_BETA_PAGE=0..6, HAMSA_BETA_TAB=0..3,
+    /// Developer aid for checking screens without clicking: HAMSA_BETA_PAGE=0..7, HAMSA_BETA_TAB=0..3,
     /// HAMSA_BETA_THEME=light|dark, HAMSA_BETA_DEMO=listening|locked|preview|transcribing|menu|hint|cycle shows a bar state with sample text.
     pub fn apply_dev_options(self: &Rc<Self>) {
         if let Some(p) = std::env::var("HAMSA_BETA_PAGE").ok().and_then(|v| v.parse().ok()) {
@@ -1232,6 +1240,19 @@ impl App {
         }
         if let Some(t) = std::env::var("HAMSA_BETA_TAB").ok().and_then(|v| v.parse().ok()) {
             self.state().set_settings_tab(t);
+        }
+        // HAMSA_BETA_FILE=path: transcribe that file. HAMSA_BETA_CLICK="x,y;text:abc;...": click and type inside Hamsa's
+        // own window, one step every 600 ms (events go straight to the window, the real mouse and keyboard are not used).
+        if let Some(path) = std::env::var_os("HAMSA_BETA_FILE") {
+            let weak = Rc::downgrade(self);
+            slint::Timer::single_shot(std::time::Duration::from_secs(3), move || {
+                if let Some(a) = weak.upgrade() {
+                    a.transcribe_file(path.into());
+                }
+            });
+        }
+        if let Ok(steps) = std::env::var("HAMSA_BETA_CLICK") {
+            self.dev_clicks(&steps);
         }
         // HAMSA_BETA_BAR=top,hide-idle: bar at the top of the screen and/or hidden while idle (for checking the motion).
         if let Ok(opts) = std::env::var("HAMSA_BETA_BAR") {
@@ -1261,6 +1282,28 @@ impl App {
         }
     }
 
+
+    fn dev_clicks(&self, steps: &str) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        for (i, step) in steps.split(';').map(str::to_string).enumerate() {
+            let main = self.main.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(1500 + 600 * i as u64), move || {
+                let Some(main) = main.upgrade() else { return };
+                let w = main.window();
+                if let Some(text) = step.strip_prefix("text:") {
+                    for c in text.chars() {
+                        w.dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                        w.dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    }
+                } else if let Some((x, y)) = step.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    let position = slint::LogicalPosition::new(x, y);
+                    w.dispatch_event(WindowEvent::PointerMoved { position });
+                    w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+                    w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+                }
+            });
+        }
+    }
 
     /// HAMSA_BETA_DEMO=cycle: idle, hover hint, listening, live preview, transcribing, repeat (250 ms per tick).
     fn demo_cycle(&self) {

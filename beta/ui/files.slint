@@ -1,0 +1,326 @@
+// The Transcribe page: an audio or video file in, subtitles or text out.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, SolidButton, LineButton, Seg, Field, Panel, Divider, PageHeader, DashedBox } from "widgets.slint";
+
+export struct CaptionRow {
+    time: string, // "1:02"
+    text: string,
+}
+
+export global FileState {
+    in-out property <int> engine; // 0 this PC, 1 Gemini
+    in property <int> phase; // 0 nothing yet, 1 working, 2 done, 3 failed
+    in property <string> name;
+    in property <string> status; // "Reading the sound… 42 %"
+    in property <float> progress; // 0–1, or below 0 when there is nothing to measure
+    in property <string> summary; // "0:30 · 8 subtitles · 62 words · Phonon-2.5 English"
+    in property <string> error;
+    in property <string> note; // "Saved to …"
+    in property <[CaptionRow]> captions;
+    in property <[string]> paragraphs;
+    in property <bool> dragging; // a file is held over the window
+
+    in property <bool> key-saved;
+    in property <string> key-hint; // the key's last characters
+    in property <bool> key-checking;
+    in property <string> key-error;
+
+    callback choose();
+    callback cancel();
+    callback retry();
+    callback clear();
+    callback set-engine(int);
+    callback copy(int); // 0 subtitles, 1 text
+    callback save(int);
+    callback save-key(string);
+    callback remove-key();
+    callback get-key();
+}
+
+component ProgressBar inherits Rectangle {
+    in property <float> value; // below 0: unknown, a piece runs along instead
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.line;
+    clip: true;
+    Rectangle {
+        property <float> t: root.value < 0 ? Math.mod(animation-tick() / 1600ms, 1) : 0;
+        x: root.value < 0 ? parent.width * (t * 1.3 - 0.3) : 0;
+        width: parent.width * (root.value < 0 ? 0.3 : clamp(root.value, 0, 1));
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+export component TranscribePage inherits VerticalLayout {
+    in property <string> model; // the speech model in use, "" for none
+    in property <length> room; // height of the window
+    callback change-model();
+    property <int> view; // 0 subtitles, 1 text
+    property <string> key-text;
+    property <bool> gemini: FileState.engine == 1;
+    property <bool> ready: gemini ? FileState.key-saved : root.model != "";
+    spacing: 24px;
+
+    PageHeader {
+        title: "Transcribe";
+        lede: "Turn an audio or video file into subtitles or text.";
+    }
+
+    // Who does it
+    who-panel := Panel {
+        border-radius: 16px;
+        height: who.preferred-height;
+        who := VerticalLayout {
+            padding: 20px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: root.gemini ? "Gemini Transcribe" : root.model != "" ? root.model : "No speech model";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.gemini ? "The sound of your file is sent to Google, using your own API key. Google may charge your account."
+                            : root.model != "" ? "Runs on this computer. Your file is not uploaded." : "Download a speech model first, or use Gemini.";
+                        font-size: 13px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+                if !root.gemini: VerticalLayout {
+                    alignment: center;
+                    LineButton { text: root.model != "" ? "Change model" : "Get a model"; clicked => { root.change-model(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Seg {
+                        options: ["On this PC", "Gemini"];
+                        selected <=> FileState.engine;
+                        picked(i) => { FileState.set-engine(i); }
+                    }
+                }
+            }
+            if root.gemini: Divider { }
+            if root.gemini && !FileState.key-saved: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Field {
+                        horizontal-stretch: 1;
+                        label: "Your Gemini API key";
+                        placeholder: "Paste it here";
+                        secret: true;
+                        text <=> root.key-text;
+                        accepted => { FileState.save-key(root.key-text); }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        SolidButton {
+                            height: 44px;
+                            text: FileState.key-checking ? "Checking…" : "Save key";
+                            enabled: root.key-text != "" && !FileState.key-checking;
+                            clicked => { FileState.save-key(root.key-text); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        LineButton { height: 44px; text: "Get a key"; clicked => { FileState.get-key(); } }
+                    }
+                }
+                Text {
+                    text: FileState.key-error != "" ? FileState.key-error : "Stored encrypted on this PC, for your Windows account only.";
+                    font-size: 13px;
+                    color: FileState.key-error != "" ? Theme.danger : Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+            if root.gemini && FileState.key-saved: HorizontalLayout {
+                spacing: 8px;
+                Icon { path: Icons.check; color: Theme.teal; stroke-px: 2px; y: (parent.height - self.height) / 2; }
+                Text {
+                    text: "API key saved (ends in " + FileState.key-hint + ")";
+                    font-size: 14px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                LineButton {
+                    height: 36px;
+                    text: "Remove key";
+                    clicked => {
+                        root.key-text = "";
+                        FileState.remove-key();
+                    }
+                }
+            }
+        }
+    }
+
+    // The file
+    if FileState.phase == 0 || FileState.phase == 3: Rectangle {
+        height: max(220px, drop.preferred-height);
+        border-radius: 16px;
+        background: FileState.dragging ? Theme.active : ta.has-hover && root.ready ? Theme.row-hover : transparent;
+        DashedBox { width: 100%; height: 100%; line: FileState.dragging ? Theme.accent : Theme.input-line; }
+        ta := TouchArea {
+            enabled: root.ready;
+            mouse-cursor: root.ready ? pointer : default;
+            clicked => { FileState.choose(); }
+        }
+        drop := VerticalLayout {
+            padding: 28px;
+            spacing: 12px;
+            alignment: center;
+            if FileState.phase == 3: Text {
+                text: FileState.name;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            if FileState.phase == 3: Text {
+                text: FileState.error;
+                font-size: 14px;
+                color: Theme.danger;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if FileState.phase == 0: HorizontalLayout {
+                alignment: center;
+                Icon { path: Icons.upload; size: 28px; color: Theme.muted; }
+            }
+            if FileState.phase == 0: Text {
+                text: FileState.dragging ? "Let go to transcribe it" : "Drop an audio or video file here";
+                font-size: 18px;
+                font-weight: 500;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            if FileState.phase == 0: Text {
+                text: !root.ready ? (root.gemini ? "Save your API key first." : "Get a speech model first.") : "MP3, M4A, WAV, voice messages, MP4, MOV, MKV and more";
+                font-size: 13px;
+                color: Theme.muted;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                if FileState.phase == 3: LineButton { text: "Try again"; enabled: root.ready; clicked => { FileState.retry(); } }
+                SolidButton { text: "Choose a file"; enabled: root.ready; clicked => { FileState.choose(); } }
+            }
+        }
+    }
+
+    if FileState.phase == 1 || FileState.phase == 2: Panel {
+        border-radius: 16px;
+        // Down to the bottom of the window, so only the list scrolls.
+        height: max(400px, root.room - who-panel.height - 229px);
+        VerticalLayout {
+            // Name and what can be done with it
+            VerticalLayout {
+                vertical-stretch: 0;
+                padding-top: 20px;
+                padding-bottom: 16px;
+                padding-left: 24px;
+                padding-right: 20px;
+                spacing: 14px;
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    height: 42px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: FileState.name; font-size: 18px; font-weight: 500; color: Theme.text; overflow: elide; }
+                        Text { text: FileState.phase == 1 ? FileState.status : FileState.summary; font-size: 13px; color: Theme.muted; overflow: elide; }
+                    }
+                    if FileState.phase == 1: VerticalLayout {
+                        alignment: center;
+                        LineButton { text: "Cancel"; clicked => { FileState.cancel(); } }
+                    }
+                    if FileState.phase == 2: VerticalLayout {
+                        alignment: center;
+                        LineButton { text: "Transcribe again"; enabled: root.ready; clicked => { FileState.retry(); } }
+                    }
+                    if FileState.phase == 2: VerticalLayout {
+                        alignment: center;
+                        LineButton { text: "New file"; icon: Icons.plus; clicked => { FileState.clear(); } }
+                    }
+                }
+                if FileState.phase == 1: ProgressBar { value: FileState.progress; }
+                if FileState.phase == 2: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Seg { options: ["Subtitles", "Text"]; selected <=> root.view; }
+                    }
+                    Text {
+                        text: FileState.note;
+                        font-size: 13px;
+                        color: Theme.teal;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        LineButton { text: "Copy"; icon: Icons.copy; clicked => { FileState.copy(root.view); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        SolidButton {
+                            text: root.view == 0 ? "Save as .srt" : "Save as .txt";
+                            icon: Icons.download;
+                            clicked => { FileState.save(root.view); }
+                        }
+                    }
+                }
+            }
+            Divider { }
+            if FileState.captions.length == 0: Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    text: "The words appear here.";
+                    font-size: 14px;
+                    color: Theme.muted;
+                }
+            }
+            if FileState.captions.length > 0 && (root.view == 0 || FileState.phase == 1): ListView {
+                vertical-stretch: 1;
+                for c in FileState.captions: HorizontalLayout {
+                    padding-top: 9px;
+                    padding-bottom: 9px;
+                    padding-left: 24px;
+                    padding-right: 28px;
+                    spacing: 16px;
+                    Text { text: c.time; width: 58px; font-size: 13px; color: Theme.muted; }
+                    Text { text: c.text; font-size: 15px; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
+            if FileState.captions.length > 0 && root.view == 1 && FileState.phase == 2: ListView {
+                vertical-stretch: 1;
+                for p in FileState.paragraphs: HorizontalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 6px;
+                    padding-left: 24px;
+                    padding-right: 28px;
+                    Text { text: p; font-size: 15px; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}

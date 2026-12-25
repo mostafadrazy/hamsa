@@ -6,15 +6,19 @@
 
 pub mod audio;
 pub mod format;
+pub mod gemini;
 pub mod handsfree;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod layout;
 mod lists;
 pub mod llm;
+pub mod media;
 pub mod models;
 pub mod paste;
 pub mod prefs;
+pub mod subtitles;
+pub mod transcribe;
 pub mod vocabulary;
 pub mod dictation;
 
@@ -28,6 +32,8 @@ pub use llm::cleanup::{Cleanup, CleanupStatus, LlmState, Size as CleanupSize};
 pub use llm::asr::AsrModel;
 pub use models::{ModelStatus, Models, SpeechBackend};
 pub use prefs::{Prefs, PrefsStore};
+pub use subtitles::Caption;
+pub use transcribe::{FileEngine, FileStage, FileUpdate};
 pub use vocabulary::{Rule, Vocabulary};
 
 /// What the dictation bar is doing.
@@ -49,6 +55,8 @@ pub enum Event {
     Models(Vec<ModelStatus>),
     /// Smart cleanup changed: switch, size, download progress, helper state.
     Cleanup(CleanupStatus),
+    /// Transcribing a file (the Transcribe page): the job's number and what happened.
+    File(u64, FileUpdate),
     /// A dictation finished.
     Finished(Finished),
     /// Something went wrong (microphone, paste, ...).

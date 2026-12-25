@@ -1,6 +1,6 @@
 [package]
 name = "hamsa-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Hamsa's app logic without UI: audio, shortcut, models, dictation, vocabulary, preferences"
 license = "Apache-2.0"
@@ -31,4 +31,12 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_LibraryLoader",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
+] }
+# Media Foundation (reading audio and video files) is COM, which windows-sys doesn't cover.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
 ] }

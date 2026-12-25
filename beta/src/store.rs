@@ -54,6 +54,8 @@ pub struct BetaSettings {
     /// A Moroccan Darija model id used instead of the Phonon choice. Lives only here: preferences.json and
     /// models\settings.json are shared with the other Hamsa, which doesn't know these ids.
     pub speech_override: Option<String>,
+    /// Who transcribes files on the Transcribe page: "local" or "gemini". (The API key is not here, see secret.rs.)
+    pub file_engine: String,
     /// The first-run setup has been finished or closed (or the user already had a model). Never shown again on its own.
     pub setup_done: bool,
 }
@@ -67,6 +69,7 @@ impl Default for BetaSettings {
             smart_cleanup: false,
             cleanup_size: "standard".into(),
             speech_override: None,
+            file_engine: "local".into(),
             setup_done: false,
         }
     }

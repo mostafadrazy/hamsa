@@ -5,6 +5,7 @@ mod app;
 mod autostart;
 mod bar;
 mod flow;
+mod secret;
 mod store;
 mod tray;
 mod win;
@@ -32,8 +33,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // Developer hook: transcribe an audio or video file, print the SRT, exit.
+    if let Some(file) = std::env::var_os("HAMSA_BETA_FILE_TEST") {
+        let darija = match std::env::var("HAMSA_BETA_ASR_MODEL").as_deref() {
+            Ok("1.7b") => Some(hamsa_core::AsrModel::Accurate),
+            Ok("0.6b") => Some(hamsa_core::AsrModel::Fast),
+            _ => None,
+        };
+        hamsa_core::transcribe::dev_test(std::path::Path::new(&file), darija);
+        return Ok(());
+    }
+
     // A second launch just brings the running one forward.
-    if !win::claim_single_instance() {
+    // (HAMSA_BETA_SIDE=1 lets a copy being tested run beside it, without the shortcut; see App::start.)
+    if std::env::var_os("HAMSA_BETA_SIDE").is_none() && !win::claim_single_instance() {
         return Ok(());
     }
 

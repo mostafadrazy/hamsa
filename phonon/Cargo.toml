@@ -1,6 +1,6 @@
 [package]
 name = "phonon"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Phonon-2.5 speech recognition (Parakeet TDT with five-value weights) in pure Rust"
 license = "Apache-2.0"

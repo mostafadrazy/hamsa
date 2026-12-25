@@ -83,6 +83,7 @@ Main direct dependencies:
 | `arboard` 3, `tray-icon` 0.26, `ttf-parser` 0.25 | MIT OR Apache-2.0 | clipboard, tray, font metrics |
 | `serde`, `serde_json` | MIT OR Apache-2.0 | settings files |
 | `windows-sys` 0.59 | MIT OR Apache-2.0 | Win32 calls |
+| `windows` 0.62 | MIT OR Apache-2.0 | Media Foundation (reading audio and video files) |
 | `embed-resource` 3 | MIT | embeds the Windows icon |
 
 To regenerate the full list: `cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc`.

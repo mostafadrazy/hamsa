@@ -44,6 +44,17 @@ pub struct Transcript {
     pub timings: Timings,
 }
 
+/// A word and when it was said, in seconds from the start of the audio.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    pub start: f32,
+    pub end: f32,
+}
+
+/// One encoder frame: 8 mel frames of 10 ms.
+const FRAME_SECONDS: f32 = 0.08;
+
 /// Milliseconds spent in each stage, summed over windows.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Timings {
@@ -253,21 +264,13 @@ impl Engine {
     }
 
     pub fn transcribe_opts(&self, pcm: &[f32], opts: &Options) -> Transcript {
-        let script = opts.script;
         let boost = opts.boost.filter(|b| !b.is_empty());
-        let mask = script.map(|s| {
-            self.script_masks[match s {
-                Script::Latin => 0,
-                Script::Cyrillic => 1,
-                Script::Greek => 2,
-            }]
-            .as_slice()
-        });
+        let mask = opts.script.map(|s| self.mask(s));
         let mut token_ids = Vec::new();
         let mut parts = Vec::new();
         let mut timings = Timings::default();
         for window in split_windows(pcm) {
-            let ids = self.decode_window(window, &mut timings, mask, boost);
+            let ids: Vec<u32> = self.decode_window(window, &mut timings, mask, boost).into_iter().map(|(id, _)| id).collect();
             let text = self.text(&ids);
             if !text.is_empty() {
                 parts.push(text);
@@ -277,7 +280,40 @@ impl Engine {
         Transcript { text: parts.join(" "), token_ids, timings }
     }
 
-    fn decode_window(&self, pcm: &[f32], timings: &mut Timings, mask: Option<&[bool]>, boost: Option<&Boost>) -> Vec<u32> {
+    fn mask(&self, s: Script) -> &[bool] {
+        &self.script_masks[match s {
+            Script::Latin => 0,
+            Script::Cyrillic => 1,
+            Script::Greek => 2,
+        }]
+    }
+
+    /// Transcribe a long recording with a time for every word. After each window (25–35 s) `on_window` gets the words
+    /// so far and the share of the audio that is done; returning false stops there.
+    pub fn transcribe_words(&self, pcm: &[f32], opts: &Options, on_window: &mut dyn FnMut(&[Word], f32) -> bool) -> Vec<Word> {
+        let boost = opts.boost.filter(|b| !b.is_empty());
+        let mask = opts.script.map(|s| self.mask(s));
+        let mut words = Vec::new();
+        let mut done = 0;
+        for window in split_windows(pcm) {
+            let tokens = self.decode_window(window, &mut Timings::default(), mask, boost);
+            let pieces: Vec<(&str, u32)> = tokens
+                .iter()
+                .filter(|(id, _)| !SPECIAL_IDS.contains(id) && *id as usize != decoder::BLANK)
+                .filter_map(|&(id, frame)| self.vocab.get(id as usize).map(|p| (p.as_str(), frame)))
+                .collect();
+            let offset = done as f32 / SAMPLE_RATE as f32;
+            done += window.len();
+            words.extend(words_from_pieces(&pieces, offset, done as f32 / SAMPLE_RATE as f32));
+            if !on_window(&words, done as f32 / pcm.len().max(1) as f32) {
+                break;
+            }
+        }
+        words
+    }
+
+    /// (token id, encoder frame) pairs of one window.
+    fn decode_window(&self, pcm: &[f32], timings: &mut Timings, mask: Option<&[bool]>, boost: Option<&Boost>) -> Vec<(u32, u32)> {
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         let t = std::time::Instant::now();
         let Some((mel, frames)) = mel::log_mel(pcm) else {
@@ -288,7 +324,7 @@ impl Engine {
         let (enc, frames_out) = self.encode(&mel, frames);
         timings.encoder_ms += ms(t);
         let t = std::time::Instant::now();
-        let ids = self.decoder.greedy(&enc, frames_out, mask, boost).into_iter().map(|(id, _frame)| id).collect();
+        let ids = self.decoder.greedy(&enc, frames_out, mask, boost);
         timings.decoder_ms += ms(t);
         ids
     }
@@ -306,6 +342,31 @@ impl Engine {
         }
         out.trim().to_string()
     }
+}
+
+/// Join pieces into words: a piece starting with ▁ begins a new one, everything else (endings, punctuation) belongs to
+/// the word before it. A word ends a little after its last piece, but never after the next word starts.
+fn words_from_pieces(pieces: &[(&str, u32)], offset: f32, limit: f32) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    for &(piece, frame) in pieces {
+        let at = offset + frame as f32 * FRAME_SECONDS;
+        let text = piece.replace('\u{2581}', "");
+        let punctuation = !text.is_empty() && text.chars().all(|c| c.is_ascii_punctuation());
+        if piece.starts_with('\u{2581}') || words.is_empty() {
+            if let Some(last) = words.last_mut() {
+                last.end = last.end.min(at.max(last.start));
+            }
+            words.push(Word { text, start: at, end: (at + 2.0 * FRAME_SECONDS).min(limit) });
+        } else if let Some(last) = words.last_mut() {
+            last.text.push_str(&text);
+            // The model often emits a full stop only after the pause; the word was over before it.
+            if !punctuation {
+                last.end = (at + 2.0 * FRAME_SECONDS).min(limit);
+            }
+        }
+    }
+    words.retain(|w| !w.text.is_empty());
+    words
 }
 
 /// Cut long audio into ≤ 35 s windows, each ending at the quietest 0.4 s between 25 and 35 s.
@@ -388,4 +449,24 @@ pub fn find_model_dir(dir: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    #[test]
+    fn pieces_become_timed_words() {
+        let pieces = [("\u{2581}Hel", 0), ("lo", 2), (",", 9), ("\u{2581}wor", 10), ("ld", 11), (".", 20)];
+        let w = words_from_pieces(&pieces, 30.0, 40.0);
+        assert_eq!(w.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Hello,", "world."]);
+        assert!((w[0].start - 30.0).abs() < 1e-3 && (w[0].end - 30.32).abs() < 1e-3);
+        assert!((w[1].start - 30.8).abs() < 1e-3 && (w[1].end - 31.04).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_word_never_runs_into_the_next() {
+        let w = words_from_pieces(&[("\u{2581}a", 5), ("\u{2581}b", 6)], 0.0, 10.0);
+        assert!(w[0].end <= w[1].start + 1e-6);
+    }
 }
